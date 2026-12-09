@@ -61,7 +61,7 @@ def read_pdf(blob):
             # Captura números mesmo quando o código do cabeçalho usa vírgula.
             m=re.search(r'Total de ocorrências\s+Última ocorrência\s*(\d+)\s+(\d{1,2} de [^\n|]+?BRT)\s*\|\s*(\d+[.,]\d+)',block)
         else:
-            desc='Expert Alert - Tempo de operação; consultar detalhes e solução no Service Center.'
+            desc=code_value
             m=re.search(r'Categoria\s+Total de ocorrências\s+Expert Alert\s*[–-]\s*Tempo de operação\s+(\d+)\s+Última ocorrência\s+Solução\s+(\d{1,2} de [^\n|]+?BRT)\s*\|\s*(\d+[.,]\d+)',block)
         alerts.append({'codigo':code_value,'tipo':kind,'severidade':sev,'descricao':desc,
                        'ocorrencias':int(m.group(1)) if m else None,
@@ -76,10 +76,18 @@ def read_pdf(blob):
             'expert_declarados':int(totals.group(2)) if totals else None,
             'alertas':alerts,'paginas':len(pdf)}
 
+def split_guidance(description):
+    """Nome completo antes do primeiro ' - '; orientacoes literalmente depois."""
+    value=re.sub(r'\s+',' ',description or '').strip()
+    if ' - ' not in value:
+        return value, []
+    name, guidance=value.split(' - ',1)
+    return name.strip(), [guidance.strip()] if guidance.strip() else []
+
 def hr(v):return f'{v:,.2f}'.replace(',','X').replace('.',',').replace('X','.')+' h' if v is not None else 'N/D'
 
 def make_png(data,alerts,actions):
-    W=1600; n=len(alerts); chart_h=max(275,96+n*40); table_h=90+max(1,n)*51; y0=247+chart_h+17; action_y=y0+table_h+16; H=action_y+145
+    W=1600; n=len(alerts); chart_h=max(275,96+n*40); row_h=112; table_h=90+max(1,n)*row_h; y0=247+chart_h+17; action_y=y0+table_h+16; H=action_y+max(145,70+len(actions)*53+35)
     img=Image.new('RGB',(W,H),'#FFFFFF');d=ImageDraw.Draw(img)
     def txt(x,y,s,size=18,col=TEXT,b=False,maxw=None):
         s=str(s);font=f(size,b)
@@ -134,24 +142,43 @@ def make_png(data,alerts,actions):
     cols=[(53,'Código'),(343,'Descrição'),(1065,'Ocorrências'),(1205,'Última ocorrência'),(1432,'Horímetro')]
     for x,label in cols:txt(x,y0+62,label,15,DARK,True)
     for i,a in enumerate(alerts):
-        y=y0+92+i*51
-        if i%2==0:d.rectangle((42,y-2,1558,y+47),fill='#F8FAF9')
-        txt(53,y+9,a['codigo'],15,TEXT,True,maxw=280)
-        txt(343,y+9,a['descricao'],14,TEXT,maxw=704)
+        y=y0+92+i*row_h
+        if i%2==0:d.rectangle((42,y-2,1558,y+row_h-3),fill='#F8FAF9')
+        # Para Expert Alerts, o titulo completo e exibido na descricao.
+        code_label='Expert Alert' if a['tipo']=='Expert Alert' else a['codigo']
+        txt(53,y+9,code_label,15,TEXT,True,maxw=280)
+        name,_=split_guidance(a['descricao'])
+        # Quebra o nome do alerta em linhas sem cortar o texto.
+        words=name.split(); current=''; lines=[]
+        for word in words:
+            test=(current+' '+word).strip()
+            if d.textbbox((0,0),test,font=f(14))[2] <= 690:current=test
+            else:
+                if current:lines.append(current)
+                current=word
+        if current:lines.append(current)
+        for j,line in enumerate(lines[:5]):txt(343,y+7+j*19,line,14,TEXT)
         txt(1077,y+9,a['ocorrencias'] if a['ocorrencias'] is not None else 'N/D',16,DARK,True)
         txt(1205,y+9,a['ultima'],12,TEXT,maxw=214)
         txt(1432,y+9,hr(a['horimetro']),13,TEXT,maxw=123)
     # Acoes somente quando o usuario as fornece, nunca inventadas.
     action_y=y0+table_h+16
-    box(24,action_y,1552,100,fill=LIGHT)
-    txt(44,action_y+12,'AÇÕES SUGERIDAS / ORIENTAÇÕES',21,DARK,True)
-    txt(45,action_y+52,actions or 'A definir após avaliação técnica. Não foram geradas recomendações automáticas.',17,TEXT,maxw=1495)
+    box(24,action_y,1552,max(100,70+len(actions)*53),fill=LIGHT)
+    txt(44,action_y+12,'ORIENTAÇÕES PRESENTES NOS ALERTAS',21,DARK,True)
+    if actions:
+        for i,(code,guide) in enumerate(actions):
+            yy=action_y+49+i*53
+            d.rectangle((43,yy-3,49,yy+36),fill=GREEN)
+            txt(63,yy,code,16,DARK,True,maxw=240)
+            txt(320,yy,guide,16,TEXT,maxw=1220)
+    else:
+        txt(45,action_y+52,'Nenhuma orientação explícita identificada nos alertas. Solicite avaliação técnica.',17,TEXT,maxw=1495)
     txt(27,H-28,'Fonte: PDF Service Center. Conferir os dados antes de compartilhar. DTCs e Expert Alerts são apresentados separadamente.',13,MUTED)
     out=io.BytesIO();img.save(out,format='PNG');return out.getvalue()
 
 def main():
     st.set_page_config(page_title='Monitoramento de alertas',layout='wide')
-    st.title('Relatórios DTCs')
+    st.title('Monitoramento de alertas | Relatório em uma imagem')
     upload=st.file_uploader('Importar PDF do Service Center',type=['pdf'])
     if not upload:return
     try:data=read_pdf(upload.getvalue())
@@ -177,8 +204,17 @@ def main():
     if expected[0] is not None and (dtcs,experts)!=expected:
         st.error(f'Atenção: o cabeçalho do PDF indica {expected[0]} DTCs e {expected[1]} Expert Alerts, mas foram extraídos {dtcs} e {experts}. Revise antes de enviar.')
     if any(a['ultima']=='Não identificada' for a in alerts):st.warning('Há alertas com data ou quantidade não reconhecida. Confira o PDF original.')
-    action=st.text_input('Orientação técnica para o cliente (opcional)','')
-    png=make_png(data,alerts,action)
+    st.subheader('Orientações extraídas do próprio PDF')
+    guidance=[]
+    for i,a in enumerate(alerts):
+        _,suggestions=split_guidance(a['descricao'])
+        if suggestions:
+            for j,suggestion in enumerate(suggestions):
+                revised=st.text_input(f"{a['codigo']} | Orientação {j+1}",suggestion,key=f'action_{i}_{j}')
+                if revised.strip():guidance.append((a['codigo'],revised.strip()))
+        else:
+            st.caption(f"{a['codigo']}: nenhuma orientação explícita reconhecida.")
+    png=make_png(data,alerts,guidance)
     st.image(png,caption='Prévia do relatório em uma única imagem',use_container_width=True)
     st.download_button('Baixar imagem PNG',png,file_name=f"Monitoramento_{re.sub('[^A-Za-z0-9]','_',data['chassi'])}.png",mime='image/png',type='primary')
 if __name__=='__main__':main()
