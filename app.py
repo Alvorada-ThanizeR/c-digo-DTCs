@@ -10,13 +10,16 @@ from PIL import Image, ImageDraw, ImageFont
 
 GREEN='#188038'; DARK='#173D2A'; TEXT='#21362D'; MUTED='#63766E'; LIGHT='#F3F6F5'; GREY='#E4EBE8'; GOLD='#F2C230'
 SEVERITY={'informação':('#1785C1','Informação'),'serviço':('#E6A900','Serviço'),'parada':('#D83A3A','Parada'),'crítico':('#D83A3A','Crítico'),'atenção':('#E6A900','Atenção')}
-FONTS=[('C:/Windows/Fonts/arial.ttf','C:/Windows/Fonts/arialbd.ttf'),('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')]
-def font(size,bold=False):
-    for regular,heavy in FONTS:
-        path=heavy if bold else regular
-        if Path(path).is_file():return ImageFont.truetype(path,size)
-    try:return ImageFont.truetype('DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf',size)
-    except OSError:return ImageFont.load_default(size=size)
+# Fontes incorporadas ao repositorio para manter acentos no Streamlit Cloud.
+BASE_DIR = Path(__file__).resolve().parent
+REGULAR_FONT = BASE_DIR / "DejaVuSans.ttf"
+BOLD_FONT = BASE_DIR / "DejaVuSans-Bold.ttf"
+
+def font(size, bold=False):
+    path = BOLD_FONT if bold else REGULAR_FONT
+    if not path.is_file():
+        raise FileNotFoundError(f"Fonte obrigatoria nao encontrada: {path}. Adicione os arquivos .ttf ao GitHub.")
+    return ImageFont.truetype(str(path), size)
 
 def color_for(s):return SEVERITY.get(str(s).strip().lower(),('#71818A',str(s)))[0]
 def split_guidance(s):
@@ -163,7 +166,7 @@ def make_png(data,alerts,actions):
 
 def main():
     st.set_page_config(page_title='Monitoramento de alertas',layout='wide')
-    st.title('Relatórios de DTCs')
+    st.title('Monitoramento de alertas | Imagem única')
     upload=st.file_uploader('PDF do Service Center',type=['pdf'])
     if not upload:return
     try:data=read_pdf(upload.getvalue())
