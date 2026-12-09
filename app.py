@@ -151,7 +151,7 @@ def make_png(data,alerts,actions):
 
 def main():
     st.set_page_config(page_title='Monitoramento de alertas',layout='wide')
-    st.title('Monitoramento de alertas | Relatório em uma imagem')
+    st.title('Relatórios DTCs')
     upload=st.file_uploader('Importar PDF do Service Center',type=['pdf'])
     if not upload:return
     try:data=read_pdf(upload.getvalue())
