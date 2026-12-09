@@ -1,6 +1,5 @@
-"""Streamlit: PDF Service Center -> uma imagem PNG com TODOS os alertas.
-Instalar: pip install streamlit pymupdf pillow
-Executar: streamlit run streamlit_dashboard_corrigido.py
+"""Monitoramento Service Center - imagem unica PNG.
+Dependencias: streamlit, PyMuPDF, Pillow.
 """
 import io
 import re
@@ -9,180 +8,177 @@ import fitz
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 
-BG='#10191E'; CARD='#1B272E'; LINE='#304049'; WHITE='#F4F7F8'; MUTED='#A9B9C0'
-GREEN='#62AD45'; BLUE='#39A8F2'; YELLOW='#FFBE35'; RED='#FF4B4B'
-FONT_PATHS=[('C:/Windows/Fonts/arial.ttf','C:/Windows/Fonts/arialbd.ttf'),('C:/Windows/Fonts/segoeui.ttf','C:/Windows/Fonts/segoeuib.ttf'),('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')]
-def font(size,bold=False):
-    for reg,heavy in FONT_PATHS:
-        p=heavy if bold else reg
-        if Path(p).is_file():return ImageFont.truetype(p,size)
-    try:return ImageFont.truetype('DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf',size)
-    except OSError:return ImageFont.load_default(size=size)
+GREEN='#147A36'; DARK='#173D2A'; LIGHT='#F3F6F5'; GREY='#E5ECEB'; TEXT='#21322C'; MUTED='#667872'; GOLD='#F1C430'
+FONTS=[('C:/Windows/Fonts/arial.ttf','C:/Windows/Fonts/arialbd.ttf'),('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')]
+def f(sz,b=False):
+    for a,z in FONTS:
+        if Path(z if b else a).is_file():return ImageFont.truetype(z if b else a,sz)
+    try:return ImageFont.truetype('DejaVuSans-Bold.ttf' if b else 'DejaVuSans.ttf',sz)
+    except OSError:return ImageFont.load_default(size=sz)
 
 def read_pdf(blob):
     pdf=fitz.open(stream=blob,filetype='pdf')
-    raw='\n'.join(p.get_text(sort=True) for p in pdf)
-    source_date=re.search(r'(\d{2}/\d{2}/\d{4},\s*\d{2}:\d{2})',raw)
-    # Remove cabeçalhos/rodapés repetidos, preservando dados que atravessam páginas.
-    raw=re.sub(r'https?://servicecenter\.deere\.com/equipment/\S+[^\n]*','',raw)
-    raw=re.sub(r'(?m)^\s*\d{2}/\d{2}/\d{4},\s*\d{2}:\d{2}\s+1[A-Z0-9]{16}\s*$','',raw)
-    raw=re.sub(r'(?m)^\s*Copyright ©[^\n]+','',raw)
-    ch=re.search(r'\b(1[A-Z0-9]{16})\b',raw)
+    pages=[p.get_text(sort=True) for p in pdf]
+    raw='\n'.join(pages)
+    date=re.search(r'\d{2}/\d{2}/\d{4},\s*\d{2}:\d{2}',raw)
+    chassis=re.search(r'\b1[A-Z0-9]{16}\b',raw)
     model=re.search(r'\b(20\d{2})\s+JOHN DEERE\s+([^\n]+)',raw)
-    # Nome do cliente é a linha após o contato secundário, antes do endereço.
-    client=re.search(r'(?m)^\s*([A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][A-ZÁÀÂÃÉÊÍÓÔÕÚÇ ]{5,})\s*\n\s*([^\n]+)\n\s*[^\n]*\bRS\b',raw)
-    reg=source_date
-    warranty=re.search(r'Informações de garantia\s+(\d+)\s+Expirado',raw)
-    counts=re.search(r'Alertas\s+(\d+)\s+DTCs?\s+(\d+)\s+Expert Alerts?',raw)
+    # A captura e feita antes de retirar cabecalhos; o nome pode estar acima de endereco diferente.
+    customer=re.search(r'(?m)^\s*([A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][A-ZÁÀÂÃÉÊÍÓÔÕÚÇ ]{5,})\s*\n\s*[^\n]+\n\s*[^\n]*\bRS\b',raw)
+    guarantee=re.search(r'Informações de garantia\s+(\d+)\s+Expirado',raw)
+    tickets=re.search(r'Tíquetes\s+(\d+)\s+Em andamento',raw)
     status={}
-    for label,key in [('Aberto','aberto'),('Em andamento','andamento'),('Adiado e Dispensado','adiado'),('Concluído','concluido')]:
-        m=re.search(re.escape(label)+r'\s*\((\d+)\)',raw)
-        status[key]=int(m.group(1)) if m else None
-    ticket=re.search(r'Tíquetes\s+(\d+)\s+Em andamento',raw)
-    # A lista termina antes de PMPs, e cada registro é dividido por cabeçalho DTC ou Expert Alert.
-    section=raw.split('Alertas',1)[-1]
-    section=re.split(r'PMPs\s*-\s*Programas',section)[0]
-    section=re.sub(r'\n\s*\n+','\n',section)
-    code_head=r'(?m)^\s*([A-Z]{2,4}\d?\s+\d{6}\.\d{2})\s+(Informação|Serviço|Crítico|Atenção)\s*$'
-    expert_head=r'(?m)^\s*(O Monitor 4600 Apresenta Baixo Desempenho em Algumas)\s*\n\s*(Condições)\s*\n\s*(Informação|Serviço)\s*$'
-    matches=[]
-    for m in re.finditer(code_head,section):matches.append((m.start(),m.end(),'dtc',m.group(1).strip(),m.group(2)))
-    for m in re.finditer(expert_head,section):matches.append((m.start(),m.end(),'expert',m.group(1)+' '+m.group(2),m.group(3)))
-    matches.sort(key=lambda x:x[0]); alerts=[]
-    for i,(start,end,kind,name,sev) in enumerate(matches):
-        block=section[end:matches[i+1][0] if i+1<len(matches) else len(section)]
-        if kind=='dtc':
-            desc=block.split('Total de ocorrências')[0]
-            desc=re.sub(r'\s+',' ',desc).strip()
-            if desc.startswith(name):desc=desc[len(name):].strip()
+    for label,key in [('Aberto','Aberto'),('Em andamento','Em andamento'),('Adiado e Dispensado','Adiado / dispensado'),('Concluído','Concluído')]:
+        match=re.search(re.escape(label)+r'\s*\((\d+)\)',raw)
+        status[key]=int(match.group(1)) if match else None
+    totals=re.search(r'Alertas\s+(\d+)\s+DTCs?\s+(\d+)\s+Expert Alerts?',raw)
+    # Limpeza de elementos de pagina sem apagar conteudo entre duas paginas.
+    clean=[]
+    for page in pages:
+        page=re.sub(r'(?m)^\s*\d{2}/\d{2}/\d{4},\s*\d{2}:\d{2}\s+1[A-Z0-9]{16}\s*$','',page)
+        page=re.sub(r'(?m)^\s*https?://servicecenter\.deere\.com/equipment/[^\n]+','',page)
+        page=re.sub(r'(?m)^\s*Copyright ©[^\n]*','',page)
+        clean.append(page)
+    body='\n'.join(clean)
+    body=body.split('Alertas',1)[-1]
+    body=re.split(r'PMPs\s*-\s*Programas',body)[0]
+    # Identifica os cabeçalhos de cada cartão, inclusive códigos com vírgula.
+    # [ \t] evita que a regex consuma linhas de outras páginas.
+    code=r'(?m)^[ \t]*([A-Z]{2,4}\d?[ \t]+\d{6}[.,]\d{2})[ \t]+(Informação|Serviço|Crítico|Atenção)[ \t]*$'
+    expert=r'(?m)^\s*(O Monitor 4600 Apresenta Baixo Desempenho em Algumas)\s*\n\s*(Condições)\s*\n\s*(Informação|Serviço)\s*$'
+    found=[]
+    for m in re.finditer(code,body):
+        found.append((m.start(),m.end(),m.group(1).replace(',','.').strip(),m.group(2),'DTC'))
+    for m in re.finditer(expert,body):
+        found.append((m.start(),m.end(),m.group(1)+' '+m.group(2),m.group(3),'Expert Alert'))
+    found.sort()
+    alerts=[]
+    for i,(start,end,code_value,sev,kind) in enumerate(found):
+        block=body[end:found[i+1][0] if i+1<len(found) else len(body)]
+        if kind=='DTC':
+            desc=re.sub(r'\s+',' ',block.split('Total de ocorrências')[0]).strip()
+            desc=re.sub(r'^'+re.escape(code_value).replace('\\.', '[.,]')+r'\s*','',desc)
+            # Captura números mesmo quando o código do cabeçalho usa vírgula.
             m=re.search(r'Total de ocorrências\s+Última ocorrência\s*(\d+)\s+(\d{1,2} de [^\n|]+?BRT)\s*\|\s*(\d+[.,]\d+)',block)
-            count=int(m.group(1)) if m else None
-            date=m.group(2).strip() if m else 'Não informada'
-            hour=float(m.group(3).replace(',','.')) if m else None
         else:
-            desc='Expert Alert - Tempo de operação. Consultar solução interativa no Service Center.'
+            desc='Expert Alert - Tempo de operação; consultar detalhes e solução no Service Center.'
             m=re.search(r'Categoria\s+Total de ocorrências\s+Expert Alert\s*[–-]\s*Tempo de operação\s+(\d+)\s+Última ocorrência\s+Solução\s+(\d{1,2} de [^\n|]+?BRT)\s*\|\s*(\d+[.,]\d+)',block)
-            count=int(m.group(1)) if m else None
-            date=m.group(2).strip() if m else 'Não informada'
-            hour=float(m.group(3).replace(',','.')) if m else None
-        alerts.append({'codigo':name,'tipo':'Expert Alert' if kind=='expert' else 'DTC','severidade':sev,
-                       'descricao':desc,'ocorrencias':count,'ultima':date,'horimetro':hour})
-    return {'chassi':ch.group(1) if ch else 'Não identificado',
-            'modelo':model.group(2).strip() if model else 'Não identificado','ano':model.group(1) if model else '',
-            'cliente':client.group(1).strip() if client else 'Não identificado',
-            'registro':reg.group(1) if reg else 'Não informado',
-            'garantias':int(warranty.group(1)) if warranty else None,
-            'tickets':int(ticket.group(1)) if ticket else None,
-            'qtd_dtc':int(counts.group(1)) if counts else None,
-            'qtd_expert':int(counts.group(2)) if counts else None,
-            'status':status,'alertas':alerts}
+        alerts.append({'codigo':code_value,'tipo':kind,'severidade':sev,'descricao':desc,
+                       'ocorrencias':int(m.group(1)) if m else None,
+                       'ultima':m.group(2).strip() if m else 'Não identificada',
+                       'horimetro':float(m.group(3).replace(',','.')) if m else None})
+    return {'chassi':chassis.group() if chassis else 'Não identificado','modelo':model.group(2) if model else 'Não identificado',
+            'ano':model.group(1) if model else '', 'cliente':customer.group(1).strip() if customer else 'Não identificado',
+            'registro':date.group() if date else 'Não identificado', 'status':status,
+            'tickets':int(tickets.group(1)) if tickets else None,
+            'garantias':int(guarantee.group(1)) if guarantee else None,
+            'dtc_declarados':int(totals.group(1)) if totals else None,
+            'expert_declarados':int(totals.group(2)) if totals else None,
+            'alertas':alerts,'paginas':len(pdf)}
 
-def fmt_h(v):return f'{v:,.1f}'.replace(',','X').replace('.',',').replace('X','.')+' h' if v is not None else 'N/D'
+def hr(v):return f'{v:,.2f}'.replace(',','X').replace('.',',').replace('X','.')+' h' if v is not None else 'N/D'
 
-def dashboard(data,alerts,notes=''):
-    W=1920; rows=max(1,(len(alerts)+1)//2); H=785+rows*242
-    im=Image.new('RGB',(W,H),BG);d=ImageDraw.Draw(im)
-    def box(x,y,w,h):d.rounded_rectangle((x,y,x+w,y+h),radius=12,fill=CARD,outline=LINE,width=2)
-    def measure(s,size=20,bold=False):return d.textbbox((0,0),str(s),font=font(size,bold))[2]
-    def trim(s,w,size=20,bold=False):
-        s=str(s)
-        if measure(s,size,bold)<=w:return s
-        while s and measure(s+'...',size,bold)>w:s=s[:-1]
-        return s.rstrip()+'...'
-    def txt(x,y,s,size=20,color=WHITE,bold=False,w=None):d.text((x,y),trim(s,w,size,bold) if w else str(s),font=font(size,bold),fill=color)
-    def wrap(s,w,size=18,limit=4):
-        out=[];line=''
-        for word in str(s).split():
-            trial=(line+' '+word).strip()
-            if measure(trial,size)<=w:line=trial
-            else:
-                if line:out.append(line)
-                line=word
-        if line:out.append(line)
-        if len(out)>limit:
-            out=out[:limit];out[-1]=trim(out[-1]+'...',w,size)
-        return out
-    d.rounded_rectangle((25,20,80,75),radius=12,fill=GREEN)
-    txt(38,29,'JD',25,'#102016',True)
-    txt(95,20,'MONITORAMENTO DE ALERTAS',35,WHITE,True)
-    txt(96,62,f"JOHN DEERE {data['modelo']}  |  Ano {data['ano']}",20,MUTED,w=1280)
-    txt(1510,25,'REGISTRO DO SERVICE CENTER',16,MUTED,True)
-    txt(1510,54,data['registro'],19)
-    d.line((25,101,1895,101),fill=GREEN,width=3)
-    box(25,117,1870,77)
-    txt(46,128,'CLIENTE',16,MUTED,True);txt(46,153,data['cliente'],23,WHITE,True,440)
-    txt(540,128,'CHASSI / EQUIPAMENTO',16,MUTED,True);txt(540,153,data['chassi'],23,WHITE,True)
-    hours=max((a['horimetro'] for a in alerts if a['horimetro'] is not None),default=None)
-    txt(1370,128,'MAIOR HORÍMETRO REGISTRADO',16,MUTED,True);txt(1370,153,fmt_h(hours),23,WHITE,True)
-    kpis=[('DTCs NO DOCUMENTO',data['qtd_dtc'] if data['qtd_dtc'] is not None else sum(a['tipo']=='DTC' for a in alerts),RED),
-          ('EXPERT ALERTS',data['qtd_expert'] if data['qtd_expert'] is not None else sum(a['tipo']=='Expert Alert' for a in alerts),YELLOW),
-          ('GARANTIAS EXPIRADAS',data['garantias'],GREEN),('TOTAL DE OCORRÊNCIAS',sum(a['ocorrencias'] or 0 for a in alerts),BLUE)]
-    for i,(label,val,col) in enumerate(kpis):
-        x=25+i*477;box(x,209,440,111)
-        d.rounded_rectangle((x+1,210,x+8,319),radius=3,fill=col)
-        txt(x+25,225,label,17,MUTED,True);txt(x+25,253,val if val is not None else 'N/D',42,WHITE,True)
-    box(25,336,1040,255);box(1080,336,815,255)
-    txt(48,352,'OCORRÊNCIAS POR ALERTA',22,WHITE,True)
-    txt(1104,352,'SEVERIDADE NA FONTE',22,WHITE,True)
-    shown=alerts[:5];maxv=max([a['ocorrencias'] or 0 for a in shown] or [1]) or 1
-    for i,a in enumerate(shown):
-        y=393+i*39
-        txt(48,y,trim(a['codigo'],218,17),17)
-        d.rounded_rectangle((285,y+3,925,y+24),radius=5,fill='#2B3A43')
-        w=round(640*(a['ocorrencias'] or 0)/maxv)
-        if w:d.rounded_rectangle((285,y+3,285+w,y+24),radius=5,fill=YELLOW if i%2==0 else BLUE)
-        txt(947,y,a['ocorrencias'] if a['ocorrencias'] is not None else 'N/D',18,WHITE,True)
-        txt(1105,y,trim(a['codigo'],390,17),17,WHITE,True)
-        txt(1550,y,a['severidade'],18,BLUE if a['severidade']=='Informação' else YELLOW,True)
-    if len(alerts)>5:txt(48,566,f'+ {len(alerts)-5} alertas detalhados abaixo',15,MUTED)
-    txt(1105,566,'Classificação original do Service Center',15,MUTED)
-    txt(25,606,'DETALHAMENTO DE TODOS OS ALERTAS',23,WHITE,True)
+def make_png(data,alerts,actions):
+    W=1600; n=len(alerts); chart_h=max(275,96+n*40); table_h=90+max(1,n)*51; y0=247+chart_h+17; action_y=y0+table_h+16; H=action_y+145
+    img=Image.new('RGB',(W,H),'#FFFFFF');d=ImageDraw.Draw(img)
+    def txt(x,y,s,size=18,col=TEXT,b=False,maxw=None):
+        s=str(s);font=f(size,b)
+        if maxw:
+            while s and d.textbbox((0,0),s,font=font)[2]>maxw-18:s=s[:-1]
+            if s!=str(s):s=s.rstrip()+'...'
+        d.text((x,y),s,font=font,fill=col)
+    def box(x,y,w,h,fill='#FFFFFF',outline=GREY,r=9):d.rounded_rectangle((x,y,x+w,y+h),radius=r,fill=fill,outline=outline,width=2)
+    # Faixa superior, sem uso de logo oficial nao fornecido.
+    d.rectangle((0,0,W,110),fill=DARK)
+    d.rectangle((0,0,9,110),fill=GOLD)
+    txt(35,17,'MONITORAMENTO DE ALERTAS',35,'#FFFFFF',True)
+    txt(37,62,f"JOHN DEERE {data['modelo']}  |  Ano {data['ano']}",19,'#D8E8DF',maxw=1070)
+    txt(37,87,f"Cliente: {data['cliente']}  |  Chassi: {data['chassi']}",16,'#D8E8DF',maxw=1120)
+    txt(1240,27,'REGISTRO DO RELATÓRIO',15,'#D8E8DF',True)
+    txt(1240,55,data['registro'],18,'#FFFFFF')
+    d.polygon([(1555,0),(1600,0),(1600,110),(1510,110)],fill=GOLD)
+    latest=max((a['horimetro'] for a in alerts if a['horimetro'] is not None),default=None)
+    total=sum(a['ocorrencias'] or 0 for a in alerts)
+    kpis=[('DTCs NO DOCUMENTO',data['dtc_declarados'] if data['dtc_declarados'] is not None else sum(a['tipo']=='DTC' for a in alerts)),
+          ('OCORRÊNCIAS REGISTRADAS',total),('TÍQUETES EM ANDAMENTO',data['tickets'] if data['tickets'] is not None else 'N/D'),
+          ('ÚLTIMO HORÍMETRO REGISTRADO',hr(latest))]
+    for i,(label,val) in enumerate(kpis):
+        x=24+i*396;box(x,129,373,101,fill='#F5F8F6')
+        d.rectangle((x,137,x+6,223),fill=GREEN if i<2 else GOLD)
+        txt(x+20,147,label,15,MUTED,True,maxw=335)
+        txt(x+20,177,val,30,DARK,True,maxw=330)
+    # Graficos e status: altura acompanha numero de registros.
+    # chart_h calculado antes da criacao da imagem
+    box(24,247,960,chart_h);box(1000,247,576,chart_h)
+    txt(45,265,'OCORRÊNCIAS POR CÓDIGO',21,DARK,True)
+    maxcount=max([a['ocorrencias'] or 0 for a in alerts] or [1]) or 1
     for i,a in enumerate(alerts):
-        x=25+(i%2)*952;y=646+(i//2)*242
-        box(x,y,918,226)
-        txt(x+22,y+15,trim(a['codigo'],660,22,True),22,WHITE,True)
-        txt(x+685,y+18,trim(a['severidade'],205,17,True),17,BLUE if a['severidade']=='Informação' else YELLOW,True)
-        txt(x+22,y+47,a['tipo'],15,MUTED,True)
-        for j,line in enumerate(wrap(a['descricao'],860,18,4)):
-            txt(x+22,y+75+j*24,line,18)
-        d.line((x+22,y+177,x+896,y+177),fill=LINE,width=2)
-        txt(x+22,y+185,f"OCORRÊNCIAS: {a['ocorrencias'] if a['ocorrencias'] is not None else 'N/D'}",16,MUTED,True)
-        txt(x+280,y+185,'HORÍMETRO: '+fmt_h(a['horimetro']),16,MUTED)
-        txt(x+22,y+204,'ÚLTIMA: '+a['ultima'],15,MUTED,w=865)
-    if not alerts:txt(45,694,'Nenhum alerta reconhecido. Confira o PDF.',22,YELLOW)
-    footer=646+rows*242
-    box(25,footer,1870,70)
-    status=data['status'];stats=[('Abertos',status['aberto']),('Em andamento',status['andamento']),('Adiados / dispensados',status['adiado']),('Concluídos',status['concluido'])]
-    for i,(label,value) in enumerate(stats):
-        x=48+i*458
-        txt(x,footer+22,label+':',18,MUTED)
-        txt(x+300,footer+20,value if value is not None else 'N/D',21,GREEN if i==1 else WHITE,True)
-    txt(28,footer+82,'Fonte: PDF do Service Center. Os alertas são exibidos independentemente de seu status.',15,MUTED)
-    txt(28,footer+107,'Observação: '+trim(notes,1650,15) if notes.strip() else 'Dados extraídos do PDF. Classificação da fonte não equivale a ranking de criticidade.',15,YELLOW if notes.strip() else MUTED)
-    out=io.BytesIO();im.save(out,format='PNG',optimize=True);return out.getvalue()
+        y=305+i*40
+        txt(45,y,a['codigo'],15,TEXT,maxw=245)
+        d.rounded_rectangle((305,y+4,891,y+24),radius=4,fill='#E8EEEB')
+        width=round(586*(a['ocorrencias'] or 0)/maxcount)
+        if width:d.rounded_rectangle((305,y+4,305+width,y+24),radius=4,fill=GREEN)
+        txt(906,y,a['ocorrencias'] if a['ocorrencias'] is not None else 'N/D',17,DARK,True)
+    txt(1021,265,'STATUS DOS ALERTAS',21,DARK,True)
+    for i,(label,val) in enumerate(data['status'].items()):
+        y=307+i*47
+        box(1022,y,532,39,fill=LIGHT,r=4)
+        txt(1040,y+9,label,17)
+        txt(1504,y+8,val if val is not None else 'N/D',19,DARK,True)
+    txt(1022,247+chart_h-30,'Severidade transcrita do Service Center',15,MUTED,maxw=530)
+    # Tabela com todos os alertas, sem limitar a 2 ou 4.
+    y0=247+chart_h+17
+    box(24,y0,1552,table_h)
+    txt(44,y0+15,'DETALHAMENTO DE TODOS OS ALERTAS',21,DARK,True)
+    d.rectangle((42,y0+53,1558,y0+88),fill=GREY)
+    cols=[(53,'Código'),(343,'Descrição'),(1065,'Ocorrências'),(1205,'Última ocorrência'),(1432,'Horímetro')]
+    for x,label in cols:txt(x,y0+62,label,15,DARK,True)
+    for i,a in enumerate(alerts):
+        y=y0+92+i*51
+        if i%2==0:d.rectangle((42,y-2,1558,y+47),fill='#F8FAF9')
+        txt(53,y+9,a['codigo'],15,TEXT,True,maxw=280)
+        txt(343,y+9,a['descricao'],14,TEXT,maxw=704)
+        txt(1077,y+9,a['ocorrencias'] if a['ocorrencias'] is not None else 'N/D',16,DARK,True)
+        txt(1205,y+9,a['ultima'],12,TEXT,maxw=214)
+        txt(1432,y+9,hr(a['horimetro']),13,TEXT,maxw=123)
+    # Acoes somente quando o usuario as fornece, nunca inventadas.
+    action_y=y0+table_h+16
+    box(24,action_y,1552,100,fill=LIGHT)
+    txt(44,action_y+12,'AÇÕES SUGERIDAS / ORIENTAÇÕES',21,DARK,True)
+    txt(45,action_y+52,actions or 'A definir após avaliação técnica. Não foram geradas recomendações automáticas.',17,TEXT,maxw=1495)
+    txt(27,H-28,'Fonte: PDF Service Center. Conferir os dados antes de compartilhar. DTCs e Expert Alerts são apresentados separadamente.',13,MUTED)
+    out=io.BytesIO();img.save(out,format='PNG');return out.getvalue()
 
 def main():
     st.set_page_config(page_title='Monitoramento de alertas',layout='wide')
-    st.title('Monitoramento de alertas | Imagem única')
-    uploaded=st.file_uploader('Selecione o PDF do Service Center',type=['pdf'])
-    if not uploaded:return
-    try:data=read_pdf(uploaded.getvalue())
-    except Exception as e:st.error(f'Erro ao ler o PDF: {e}');return
+    st.title('Monitoramento de alertas | Relatório em uma imagem')
+    upload=st.file_uploader('Importar PDF do Service Center',type=['pdf'])
+    if not upload:return
+    try:data=read_pdf(upload.getvalue())
+    except Exception as e:st.error(f'Falha na leitura do PDF: {e}');return
+    st.caption(f"PDF com {data['paginas']} páginas. Os alertas são reunidos mesmo quando as ocorrências estão na página seguinte.")
     c1,c2,c3=st.columns(3)
     data['cliente']=c1.text_input('Cliente',data['cliente'])
     data['modelo']=c2.text_input('Modelo',data['modelo'])
     data['chassi']=c3.text_input('Chassi',data['chassi'])
-    st.info(f"Extraídos: {len(data['alertas'])} alertas ({sum(a['tipo']=='DTC' for a in data['alertas'])} DTCs e {sum(a['tipo']=='Expert Alert' for a in data['alertas'])} Expert Alerts). Confira os registros abaixo.")
     alerts=[]
-    for i,original in enumerate(data['alertas']):
-        a=original.copy()
+    for i,a in enumerate(data['alertas']):
+        a=a.copy()
         with st.expander(f"{a['codigo']} | {a['tipo']} | {a['ocorrencias']} ocorrências"):
-            a['descricao']=st.text_area('Descrição',a['descricao'],key=f'desc_{i}')
-            a['severidade']=st.text_input('Severidade da fonte',a['severidade'],key=f'sev_{i}')
-            a['ultima']=st.text_input('Última ocorrência',a['ultima'],key=f'last_{i}')
+            a['descricao']=st.text_area('Descrição',a['descricao'],key=f'd{i}')
+            c1,c2,c3=st.columns(3)
+            a['ocorrencias']=c1.number_input('Ocorrências',min_value=0,value=a['ocorrencias'] or 0,key=f'n{i}')
+            a['ultima']=c2.text_input('Última ocorrência',a['ultima'],key=f'u{i}')
+            a['horimetro']=c3.number_input('Horímetro',min_value=0.0,value=float(a['horimetro'] or 0),key=f'h{i}')
         alerts.append(a)
-    notes=st.text_input('Observação opcional','')
-    img=dashboard(data,alerts,notes)
-    st.image(img,caption='Imagem completa, com todos os alertas extraídos',use_container_width=True)
-    st.download_button('Baixar dashboard PNG',img,file_name=f"Monitoramento_{re.sub(r'[^A-Za-z0-9_-]','_',data['chassi'])}.png",mime='image/png',type='primary')
+    dtcs=sum(a['tipo']=='DTC' for a in alerts);experts=sum(a['tipo']=='Expert Alert' for a in alerts)
+    st.write(f'**Extraídos:** {dtcs} DTCs e {experts} Expert Alerts; {sum(a["ocorrencias"] or 0 for a in alerts)} ocorrências.')
+    expected=(data['dtc_declarados'],data['expert_declarados'])
+    if expected[0] is not None and (dtcs,experts)!=expected:
+        st.error(f'Atenção: o cabeçalho do PDF indica {expected[0]} DTCs e {expected[1]} Expert Alerts, mas foram extraídos {dtcs} e {experts}. Revise antes de enviar.')
+    if any(a['ultima']=='Não identificada' for a in alerts):st.warning('Há alertas com data ou quantidade não reconhecida. Confira o PDF original.')
+    action=st.text_input('Orientação técnica para o cliente (opcional)','')
+    png=make_png(data,alerts,action)
+    st.image(png,caption='Prévia do relatório em uma única imagem',use_container_width=True)
+    st.download_button('Baixar imagem PNG',png,file_name=f"Monitoramento_{re.sub('[^A-Za-z0-9]','_',data['chassi'])}.png",mime='image/png',type='primary')
 if __name__=='__main__':main()
