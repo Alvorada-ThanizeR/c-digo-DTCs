@@ -202,19 +202,25 @@ def read_pdf(blob):
 
     # Expert Alert: o nome fica antes da gravidade e da tabela Categoria.
     # A categoria pode variar; por isso não limitamos a "Tempo de operação".
-    expert_pattern = re.compile(
-        rf"(?m)^[ \t]*(?P<name>[^\n]{{5,}})[ \t]*\n"
-        rf"(?:[ \t]*\n)*[ \t]*(?P<severity>{labels})[ \t]*\n"
-        rf"(?:[ \t]*\n)*[ \t]*Categoria[ \t]+"
-        rf"Total de ocorrências[ \t]*\n"
-        rf"(?:[ \t]*\n)*[ \t]*Expert Alert[ \t]*[–-]"
-        rf"[ \t]*(?P<category>[^\n]+?)[ \t]+(?P<count>\d+)[ \t]*\n"
-        rf"(?:[ \t]*\n)*[ \t]*Última ocorrência[ \t]+Solução[ \t]*\n"
-        rf"(?:[ \t]*\n)*[ \t]*(?P<last>\d{{1,2}} de [^\n|]+?BRT)"
-        rf"[ \t]*\|[ \t]*(?P<hour>\d+[.,]\d+)",
-        re.IGNORECASE
-    )
+    # EXPERT ALERT
+    # O nome aparece antes da gravidade e da categoria.
+    # A categoria pode variar.
 
+    expert_pattern = re.compile(
+        rf"(?P<name>[^\n]{{5,}}?)\s+"
+        rf"(?P<severity>{labels})\s+"
+        rf"Categoria\s+"
+        rf"(?:Total de ocorrências\s+)?"
+        rf"Expert Alert\s*[–-]\s*"
+        rf"(?P<category>.*?)\s+"
+        rf"(?P<count>\d+)\s+"
+        rf"Última ocorrência\s+"
+        rf"(?:Solução\s+)?"
+        rf"(?P<last>\d{{1,2}} de .*?BRT)"
+        rf"\s*\|\s*"
+        rf"(?P<hour>\d+[.,]\d+)",
+        re.IGNORECASE | re.DOTALL
+    )
     matches = []
 
     for match in dtc_pattern.finditer(body):
