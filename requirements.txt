@@ -1,3 +1,6 @@
 streamlit
 PyMuPDF
 Pillow
+numpy
+rapidocr
+onnxruntime
