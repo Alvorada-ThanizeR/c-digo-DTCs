@@ -356,6 +356,23 @@ def main():
         return
     try:
         data = read_pdf(upload.getvalue())
+        # Diagnóstico temporário da extração no deploy
+        with fitz.open(stream=upload.getvalue(), filetype="pdf") as doc:
+            texto_pdf = "\n".join(
+                pagina.get_text(sort=True) for pagina in doc
+            )
+
+        st.write("### Diagnóstico da extração")
+        st.write("Caracteres lidos:", len(texto_pdf))
+        st.write("DTCs identificados:", sum(
+            a["tipo"] == "DTC" for a in data["alertas"]
+        ))
+        st.write("Expert Alerts identificados:", sum(
+            a["tipo"] == "Expert Alert" for a in data["alertas"]
+        ))
+
+        with st.expander("Texto extraído"):
+            st.text(texto_pdf[:5000])
     except Exception as error:
         st.error(f'Falha na leitura do PDF: {error}')
         return
