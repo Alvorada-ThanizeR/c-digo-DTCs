@@ -1,5 +1,5 @@
 streamlit
-PyMuPDF
+PyMuPDF==1.28.0
 Pillow
 numpy
 rapidocr
